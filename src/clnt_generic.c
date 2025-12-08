@@ -272,8 +272,8 @@ clnt_tp_ncreate_timed(const char *hostname, rpcprog_t prog,
 	}
 	if (cl == NULL) {
 		/* __rpc_findaddr_timed failed? */
-		cl = clnt_tli_ncreate(RPC_ANYFD, nconf, svcaddr, prog, vers, 0,
-				      0);
+		cl = clnt_tli_ncreate(RPC_ANYFD, nconf, NULL, svcaddr, prog,
+				      vers, 0, 0);
 	}
 	if (CLNT_SUCCESS(cl)) {
 		/* Reuse the CLIENT handle and change the appropriate fields */
@@ -286,8 +286,8 @@ clnt_tp_ncreate_timed(const char *hostname, rpcprog_t prog,
 			(void)CLNT_CONTROL(cl, CLSET_VERS, (void *)&vers);
 		} else {
 			CLNT_DESTROY(cl);
-			cl = clnt_tli_ncreate(RPC_ANYFD, nconf, svcaddr, prog,
-					      vers, 0, 0);
+			cl = clnt_tli_ncreate(RPC_ANYFD, nconf, NULL, svcaddr,
+					      prog, vers, 0, 0);
 		}
 	}
 	mem_free(svcaddr->buf, sizeof(*svcaddr->buf));
@@ -305,8 +305,9 @@ clnt_tp_ncreate_timed(const char *hostname, rpcprog_t prog,
  */
 CLIENT *
 clnt_tli_ncreate(int fd, const struct netconfig *nconf,
-		 struct netbuf *svcaddr, rpcprog_t prog,
-		 rpcvers_t vers, u_int sendsz, u_int recvsz)
+		 struct netbuf *bindaddr, struct netbuf *svcaddr,
+		 rpcprog_t prog, rpcvers_t vers,
+		 u_int sendsz, u_int recvsz)
 {
 	CLIENT *cl;		/* client handle */
 	struct __rpc_sockinfo si;
@@ -335,7 +336,20 @@ clnt_tli_ncreate(int fd, const struct netconfig *nconf,
 		servtype = nconf->nc_semantics;
 		if (!__rpc_fd2sockinfo(fd, &si))
 			goto err;
-		bindresvport(fd, NULL);
+		if (bindaddr &&
+		    si.si_af != ((struct sockaddr *)bindaddr->buf)->sa_family) {
+			__warnx(TIRPC_DEBUG_FLAG_ERROR, "%s: %s",
+				__func__, clnt_sperrno(RPC_UNKNOWNHOST));
+			cl = clnt_raw_ncreate(prog, vers);
+			cl->cl_error.re_status = RPC_UNKNOWNHOST; /* XXX */
+			goto err1;
+		}
+		if (bindaddr &&
+		    ((struct sockaddr *)bindaddr->buf)->sa_family != AF_INET)
+			bind(fd, (struct sockaddr *)bindaddr->buf,
+			     bindaddr->len);
+		else
+			bindresvport(fd, (struct sockaddr_in *)bindaddr->buf);
 	} else {
 		if (!__rpc_fd2sockinfo(fd, &si))
 			goto err;
